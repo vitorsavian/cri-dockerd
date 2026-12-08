@@ -1,3 +1,6 @@
+//go:build linux
+// +build linux
+
 /*
 Copyright 2021 Mirantis
 
@@ -28,9 +31,10 @@ import (
 	"sync"
 
 	"github.com/Mirantis/cri-dockerd/config"
+	"github.com/vishvananda/netlink"
 
 	"github.com/sirupsen/logrus"
-	v1 "k8s.io/api/core/v1"
+	"golang.org/x/sys/unix"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/kubernetes/pkg/proxy/conntrack"
 	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
@@ -215,7 +219,27 @@ func (hm *hostportManager) Add(
 			isIPv6,
 		)
 		for _, port := range conntrackPortsToRemove {
-			err = conntrack.ClearEntriesForPort(hm.execer, port, isIPv6, v1.ProtocolUDP)
+			filter := &netlink.ConntrackFilter{}
+			// udp protocol filter = 17
+			filter.AddProtocol(17)
+			filter.AddPort(netlink.ConntrackOrigDstPort, uint16(port))
+			conntrackExecer := conntrack.New()
+			ipfamily := unix.AF_INET
+			if isIPv6 {
+				ipfamily = unix.AF_INET6
+			}
+			entries, listErr := conntrackExecer.ListEntries(uint8(ipfamily))
+			if listErr != nil {
+				logrus.Errorf("Failed to list conntrack entries for port %d: %v", port, listErr)
+			} else {
+				var toDelete []*netlink.ConntrackFlow
+				for _, e := range entries {
+					if filter.MatchConntrackFlow(e) {
+						toDelete = append(toDelete, e)
+					}
+				}
+				_, err = conntrackExecer.DeleteEntries(uint8(ipfamily), toDelete)
+			}
 			if err != nil {
 				logrus.Errorf("Failed to clear udp conntrack for port %d: %v", port, err)
 			}

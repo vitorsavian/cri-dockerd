@@ -26,10 +26,11 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/opencontainers/runc/libcontainer/cgroups"
-	cgroupfs "github.com/opencontainers/runc/libcontainer/cgroups/fs"
-	"github.com/opencontainers/runc/libcontainer/configs"
-	"github.com/opencontainers/runc/libcontainer/devices"
+	"github.com/opencontainers/cgroups"
+	cgroupfs "github.com/opencontainers/cgroups/fs"
+	cgroupfs2 "github.com/opencontainers/cgroups/fs2"
+	devices "github.com/opencontainers/cgroups/devices/config"
+	"github.com/pkg/errors"
 	"github.com/sirupsen/logrus"
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -77,7 +78,7 @@ func (m *containerManager) Start() error {
 	if len(m.cgroupsName) != 0 {
 		manager, err := createCgroupManager(m.cgroupsName)
 		if err != nil {
-			return err
+			return errors.Wrapf(err, "failed to create cgroup manager %s", m.cgroupsName)
 		}
 		m.cgroupsManager = manager
 	}
@@ -119,10 +120,10 @@ func createCgroupManager(name string) (cgroups.Manager, error) {
 	}
 	logrus.Infof("Configuring resource-only container %s with memory limit %d", name, memoryLimit)
 
-	cg := &configs.Cgroup{
+	cg := &cgroups.Cgroup{
 		Parent: "/",
 		Name:   name,
-		Resources: &configs.Resources{
+		Resources: &cgroups.Resources{
 			Memory:      int64(memoryLimit),
 			MemorySwap:  -1,
 			SkipDevices: true,
@@ -136,6 +137,9 @@ func createCgroupManager(name string) (cgroups.Manager, error) {
 				},
 			},
 		},
+	}
+	if cgroups.IsCgroup2UnifiedMode() {
+		return cgroupfs2.NewManager(cg, "")
 	}
 	return cgroupfs.NewManager(cg, nil)
 }

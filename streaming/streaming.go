@@ -24,11 +24,11 @@ import (
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/runtime"
-	"k8s.io/client-go/tools/remotecommand"
+	remotecommand "k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
 	dockertypes "github.com/docker/docker/api/types"
 
-	"k8s.io/kubelet/pkg/cri/streaming"
+	"k8s.io/cri-streaming/pkg/streaming"
 
 	"github.com/Mirantis/cri-dockerd/libdocker"
 )
@@ -64,7 +64,7 @@ func (r *StreamingRuntime) Exec(
 	tty bool,
 	resize <-chan remotecommand.TerminalSize,
 ) error {
-	return r.ExecWithContext(context.TODO(), containerID, cmd, in, out, err, tty, resize, 0)
+	return r.ExecWithContext(ctx, containerID, cmd, in, out, err, tty, resize, 0)
 }
 
 // ExecWithContext adds a context.
