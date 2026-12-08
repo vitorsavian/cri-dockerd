@@ -30,9 +30,9 @@ import (
 
 	utilsets "k8s.io/apimachinery/pkg/util/sets"
 	sysctltest "k8s.io/component-helpers/node/util/sysctl/testing"
-	ipttest "k8s.io/kubernetes/pkg/util/iptables/testing"
 	"k8s.io/utils/exec"
 	fakeexec "k8s.io/utils/exec/testing"
+	ipttest "sigs.k8s.io/iptables-wrappers/pkg/iptables/testing"
 
 	"github.com/Mirantis/cri-dockerd/network"
 	"github.com/Mirantis/cri-dockerd/network/bandwidth"

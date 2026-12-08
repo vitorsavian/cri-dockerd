@@ -25,8 +25,8 @@ import (
 	"github.com/Mirantis/cri-dockerd/config"
 
 	"github.com/stretchr/testify/assert"
-	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
 	"k8s.io/utils/exec"
+	utiliptables "sigs.k8s.io/iptables-wrappers/pkg/iptables"
 )
 
 func TestOpenCloseHostports(t *testing.T) {

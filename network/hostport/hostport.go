@@ -20,6 +20,7 @@ limitations under the License.
 package hostport
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"strconv"
@@ -29,7 +30,7 @@ import (
 
 	"github.com/sirupsen/logrus"
 
-	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
+	utiliptables "sigs.k8s.io/iptables-wrappers/pkg/iptables"
 )
 
 const (
@@ -132,10 +133,10 @@ func portMappingToHostport(portMapping *PortMapping, family ipFamily) hostport {
 }
 
 // ensureKubeHostportChains ensures the KUBE-HOSTPORTS chain is setup correctly
-func ensureKubeHostportChains(iptables utiliptables.Interface, natInterfaceName string) error {
+func ensureKubeHostportChains(ctx context.Context, iptables utiliptables.Interface, natInterfaceName string) error {
 	logrus.Debug("Ensuring kubelet hostport chains")
 	// Ensure kubeHostportChain
-	if _, err := iptables.EnsureChain(utiliptables.TableNAT, kubeHostportsChain); err != nil {
+	if _, err := iptables.EnsureChain(ctx, utiliptables.TableNAT, kubeHostportsChain); err != nil {
 		return fmt.Errorf(
 			"failed to ensure that %s chain %s exists: %v",
 			utiliptables.TableNAT,
@@ -159,7 +160,7 @@ func ensureKubeHostportChains(iptables utiliptables.Interface, natInterfaceName 
 		// KUBE-HOSTPORTS chain needs to be appended to the system chains.
 		// This ensures KUBE-SERVICES chain gets processed first.
 		// Since rules in KUBE-HOSTPORTS chain matches broader cases, allow the more specific rules to be processed first.
-		if _, err := iptables.EnsureRule(utiliptables.Append, tc.table, tc.chain, args...); err != nil {
+		if _, err := iptables.EnsureRule(ctx, utiliptables.Append, tc.table, tc.chain, args...); err != nil {
 			return fmt.Errorf(
 				"failed to ensure that %s chain %s jumps to %s: %v",
 				tc.table,
@@ -187,7 +188,7 @@ func ensureKubeHostportChains(iptables utiliptables.Interface, natInterfaceName 
 			"-j",
 			"MASQUERADE",
 		}
-		if _, err := iptables.EnsureRule(utiliptables.Append, utiliptables.TableNAT, utiliptables.ChainPostrouting, args...); err != nil {
+		if _, err := iptables.EnsureRule(ctx, utiliptables.Append, utiliptables.TableNAT, utiliptables.ChainPostrouting, args...); err != nil {
 			return fmt.Errorf(
 				"failed to ensure that %s chain %s jumps to MASQUERADE: %v",
 				utiliptables.TableNAT,

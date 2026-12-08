@@ -26,15 +26,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/cadvisor/machine"
-	"github.com/google/cadvisor/utils/sysfs"
-
 	"k8s.io/component-helpers/node/util/sysctl"
 	"k8s.io/klog/v2"
-	proxyconfigapi "k8s.io/kubernetes/pkg/proxy/apis/config"
+	kubeproxyconfig "k8s.io/kubernetes/pkg/proxy/apis/config"
+	"k8s.io/utils/cpuset"
 )
 
-func SetSysctls(ctx context.Context, config *proxyconfigapi.KubeProxyConntrackConfiguration) error {
+func SetSysctls(ctx context.Context, config *kubeproxyconfig.KubeProxyConntrackConfiguration) error {
 	return setSysctls(ctx, realConntrackConfigurer{sys: sysctl.New()}, config)
 }
 
@@ -67,7 +65,7 @@ type conntrackConfigurer interface {
 	DetectNumCPU() int
 }
 
-func setSysctls(ctx context.Context, ct conntrackConfigurer, config *proxyconfigapi.KubeProxyConntrackConfiguration) error {
+func setSysctls(ctx context.Context, ct conntrackConfigurer, config *kubeproxyconfig.KubeProxyConntrackConfiguration) error {
 	max, err := getConntrackMax(ctx, config, ct.DetectNumCPU())
 	if err != nil {
 		return err
@@ -130,7 +128,7 @@ func setSysctls(ctx context.Context, ct conntrackConfigurer, config *proxyconfig
 	return nil
 }
 
-func getConntrackMax(ctx context.Context, config *proxyconfigapi.KubeProxyConntrackConfiguration, numCPU int) (int, error) {
+func getConntrackMax(ctx context.Context, config *kubeproxyconfig.KubeProxyConntrackConfiguration, numCPU int) (int, error) {
 	logger := klog.FromContext(ctx)
 	if config.MaxPerCore != nil && *config.MaxPerCore > 0 {
 		floor := 0
@@ -138,11 +136,13 @@ func getConntrackMax(ctx context.Context, config *proxyconfigapi.KubeProxyConntr
 			floor = int(*config.Min)
 		}
 		scaled := int(*config.MaxPerCore) * numCPU
-		// Cap the value to 1M to avoid excessive memory usage on high-core machines
+		// Cap the scaled value to 1M to avoid excessive memory usage on
+		// high-core machines. The cap only bounds the per-core calculation;
+		// an explicitly configured conntrack-min still takes precedence.
 		const maxLimit = 1048576
 		if scaled > maxLimit {
 			logger.V(3).Info("GetConntrackMax: capping scaled conntrack-max-per-core", "scaled", scaled, "limit", maxLimit)
-			return maxLimit, nil
+			scaled = maxLimit
 		}
 		if scaled > floor {
 			logger.V(3).Info("GetConntrackMax: using scaled conntrack-max-per-core")
@@ -158,13 +158,16 @@ type realConntrackConfigurer struct {
 	sys sysctl.Interface
 }
 
+// DetectNumCPU returns the CPU count used to size nf_conntrack_max. That limit
+// is host-wide, so it must be based on the node's CPU count, not runtime.NumCPU():
+// runtime.NumCPU() honors the process cpuset and undercounts when kube-proxy
+// runs under a static CPU policy. cpuset.NumCPU() reads the node's online CPU
+// count from sysfs instead, falling back to runtime.NumCPU() if it can't.
 func (rct realConntrackConfigurer) DetectNumCPU() int {
-	// try get numCPU from /sys firstly due to a known issue (https://github.com/kubernetes/kubernetes/issues/99225)
-	_, numCPU, err := machine.GetTopology(sysfs.NewRealSysFs())
-	if err != nil || numCPU < 1 {
-		return runtime.NumCPU()
+	if n, err := cpuset.NumCPU(); err == nil && n > 0 {
+		return n
 	}
-	return numCPU
+	return runtime.NumCPU()
 }
 
 func (rct realConntrackConfigurer) GetMax(_ context.Context) (int, error) {

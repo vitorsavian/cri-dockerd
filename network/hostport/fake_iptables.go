@@ -21,13 +21,14 @@ package hostport
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net"
 	"strings"
 	"time"
 
 	"k8s.io/apimachinery/pkg/util/sets"
-	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
+	utiliptables "sigs.k8s.io/iptables-wrappers/pkg/iptables"
 )
 
 type fakeChain struct {
@@ -119,6 +120,7 @@ func (f *fakeIPTables) ensureChain(
 }
 
 func (f *fakeIPTables) EnsureChain(
+	_ context.Context,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
 ) (bool, error) {
@@ -127,6 +129,7 @@ func (f *fakeIPTables) EnsureChain(
 }
 
 func (f *fakeIPTables) FlushChain(
+	_ context.Context,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
 ) error {
@@ -139,6 +142,7 @@ func (f *fakeIPTables) FlushChain(
 }
 
 func (f *fakeIPTables) DeleteChain(
+	_ context.Context,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
 ) error {
@@ -151,6 +155,7 @@ func (f *fakeIPTables) DeleteChain(
 }
 
 func (f *fakeIPTables) ChainExists(
+	_ context.Context,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
 ) (bool, error) {
@@ -159,12 +164,6 @@ func (f *fakeIPTables) ChainExists(
 		return false, err
 	}
 	return true, nil
-}
-
-// For testing, we want the kernel to always support IPTables
-// so we can test the iptables code paths
-func (f *fakeIPTables) Present() bool {
-	return true
 }
 
 // Returns index of rule in array; < 0 if rule is not found
@@ -250,6 +249,7 @@ func normalizeRule(rule string) (string, error) {
 }
 
 func (f *fakeIPTables) EnsureRule(
+	_ context.Context,
 	position utiliptables.RulePosition,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
@@ -267,6 +267,7 @@ func (f *fakeIPTables) EnsureRule(
 }
 
 func (f *fakeIPTables) DeleteRule(
+	_ context.Context,
 	tableName utiliptables.Table,
 	chainName utiliptables.Chain,
 	args ...string,
@@ -297,7 +298,7 @@ func saveChain(chain *fakeChain, data *bytes.Buffer) {
 	}
 }
 
-func (f *fakeIPTables) SaveInto(tableName utiliptables.Table, buffer *bytes.Buffer) error {
+func (f *fakeIPTables) SaveInto(_ context.Context, tableName utiliptables.Table, buffer *bytes.Buffer) error {
 	table, err := f.getTable(tableName)
 	if err != nil {
 		return err
@@ -315,11 +316,7 @@ func (f *fakeIPTables) SaveInto(tableName utiliptables.Table, buffer *bytes.Buff
 	return nil
 }
 
-func (f *fakeIPTables) restore(
-	restoreTableName utiliptables.Table,
-	data []byte,
-	flush utiliptables.FlushFlag,
-) error {
+func (f *fakeIPTables) restore(ctx context.Context, data []byte) error {
 	allLines := string(data)
 	buf := bytes.NewBuffer(data)
 	var tableName utiliptables.Table
@@ -337,26 +334,14 @@ func (f *fakeIPTables) restore(
 			tableName = utiliptables.Table(line[1:])
 		}
 		if tableName != "" {
-			if restoreTableName != "" && restoreTableName != tableName {
-				continue
-			}
 			if strings.HasPrefix(line, ":") {
 				chainName := utiliptables.Chain(strings.Split(line[1:], " ")[0])
-				if flush == utiliptables.FlushTables {
-					table, chain, err := f.getChain(tableName, chainName)
-					if err != nil {
-						return err
-					}
-					if chain != nil {
-						delete(table.chains, string(chainName))
-					}
-				}
 				_, _ = f.ensureChain(tableName, chainName)
 				// The --noflush option for iptables-restore doesn't work for user-defined chains, only builtin chains.
 				// We should flush user-defined chains if the chain is not to be deleted
 				if !f.isBuiltinChain(tableName, chainName) &&
 					!strings.Contains(allLines, "-X "+string(chainName)) {
-					if err := f.FlushChain(tableName, chainName); err != nil {
+					if err := f.FlushChain(ctx, tableName, chainName); err != nil {
 						return err
 					}
 				}
@@ -387,13 +372,10 @@ func (f *fakeIPTables) restore(
 				if len(parts) < 2 {
 					return fmt.Errorf("invalid iptables rule '%s'", line)
 				}
-				if err := f.DeleteChain(tableName, utiliptables.Chain(parts[1])); err != nil {
+				if err := f.DeleteChain(ctx, tableName, utiliptables.Chain(parts[1])); err != nil {
 					return err
 				}
 			} else if line == "COMMIT" {
-				if restoreTableName == tableName {
-					return nil
-				}
 				tableName = ""
 			}
 		}
@@ -402,29 +384,16 @@ func (f *fakeIPTables) restore(
 	return nil
 }
 
-func (f *fakeIPTables) Restore(
-	tableName utiliptables.Table,
-	data []byte,
-	flush utiliptables.FlushFlag,
-	counters utiliptables.RestoreCountersFlag,
-) error {
-	return f.restore(tableName, data, flush)
-}
-
-func (f *fakeIPTables) RestoreAll(
-	data []byte,
-	flush utiliptables.FlushFlag,
-	counters utiliptables.RestoreCountersFlag,
-) error {
-	return f.restore("", data, flush)
+func (f *fakeIPTables) Restore(ctx context.Context, data []byte) error {
+	return f.restore(ctx, data)
 }
 
 func (f *fakeIPTables) Monitor(
+	_ context.Context,
 	canary utiliptables.Chain,
 	tables []utiliptables.Table,
 	reloadFunc func(),
 	interval time.Duration,
-	stopCh <-chan struct{},
 ) {
 }
 

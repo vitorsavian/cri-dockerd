@@ -24,14 +24,14 @@ import (
 
 	"github.com/Mirantis/cri-dockerd/cmd"
 
-	"k8s.io/apiserver/pkg/server"
+	"k8s.io/apiserver/pkg/server/signals"
 	"k8s.io/component-base/logs"
 )
 
 func main() {
 	rand.Seed(time.Now().UnixNano())
 
-	command := cmd.NewDockerCRICommand(server.SetupSignalHandler())
+	command := cmd.NewDockerCRICommand(signals.SetupSignalHandler())
 	logs.InitLogs()
 	defer logs.FlushLogs()
 

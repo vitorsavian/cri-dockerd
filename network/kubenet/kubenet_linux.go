@@ -40,9 +40,9 @@ import (
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	utilsets "k8s.io/apimachinery/pkg/util/sets"
 	utilsysctl "k8s.io/component-helpers/node/util/sysctl"
-	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
 	utilexec "k8s.io/utils/exec"
 	utilebtables "k8s.io/utils/net/ebtables"
+	utiliptables "sigs.k8s.io/iptables-wrappers/pkg/iptables"
 
 	"github.com/Mirantis/cri-dockerd/network"
 	"github.com/Mirantis/cri-dockerd/network/bandwidth"
@@ -116,8 +116,16 @@ type kubenetNetworkPlugin struct {
 }
 
 func NewPlugin(networkPluginDirs []string, cacheDir string) network.NetworkPlugin {
-	iptInterface := utiliptables.New(utiliptables.ProtocolIPv4)
-	iptInterfacev6 := utiliptables.New(utiliptables.ProtocolIPv6)
+	iptInterface, err := utiliptables.New(context.TODO(), utiliptables.ProtocolIPv4, utiliptables.UseInstalledMode)
+	if err != nil {
+		logrus.Warnf("iptables is not available: %v", err)
+		iptInterface = nil
+	}
+	iptInterfacev6, err := utiliptables.New(context.TODO(), utiliptables.ProtocolIPv6, utiliptables.UseInstalledMode)
+	if err != nil {
+		logrus.Warnf("ip6tables is not available: %v", err)
+		iptInterfacev6 = nil
+	}
 	return &kubenetNetworkPlugin{
 		podIPs:            make(map[config.ContainerID]utilsets.String),
 		execer:            utilexec.New(),
@@ -195,8 +203,11 @@ func (plugin *kubenetNetworkPlugin) ensureMasqRule() error {
 		if netutils.IsIPv6CIDRString(plugin.nonMasqueradeCIDR) {
 			ipt = plugin.iptablesv6
 		}
+		if ipt == nil {
+			return fmt.Errorf("iptables is not available for %s", plugin.nonMasqueradeCIDR)
+		}
 
-		if _, err := ipt.EnsureRule(utiliptables.Append, utiliptables.TableNAT, utiliptables.ChainPostrouting,
+		if _, err := ipt.EnsureRule(context.TODO(), utiliptables.Append, utiliptables.TableNAT, utiliptables.ChainPostrouting,
 			"-m", "comment", "--comment", "kubenet: SNAT for outbound traffic from cluster",
 			"-m", "addrtype", "!", "--dst-type", "LOCAL",
 			"!", "-d", plugin.nonMasqueradeCIDR,

@@ -21,6 +21,7 @@ package hostport
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/json"
@@ -37,9 +38,9 @@ import (
 	"golang.org/x/sys/unix"
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 	"k8s.io/kubernetes/pkg/proxy/conntrack"
-	utiliptables "k8s.io/kubernetes/pkg/util/iptables"
 	"k8s.io/utils/exec"
 	utilnet "k8s.io/utils/net"
+	utiliptables "sigs.k8s.io/iptables-wrappers/pkg/iptables"
 )
 
 // HostPortManager is an interface for adding and removing hostport for a given pod sandbox.
@@ -90,6 +91,10 @@ func (hm *hostportManager) Add(
 	if podPortMapping == nil || podPortMapping.HostNetwork {
 		return nil
 	}
+	if hm.iptables == nil {
+		return fmt.Errorf("iptables is not available")
+	}
+	ctx := context.TODO()
 	podFullName := getPodFullName(podPortMapping)
 	// IP.To16() returns nil if IP is not a valid IPv4 or IPv6 address
 	if podPortMapping.IP.To16() == nil {
@@ -108,7 +113,7 @@ func (hm *hostportManager) Add(
 		return fmt.Errorf("HostPortManager IP family mismatch: %v, isIPv6 - %v", podIP, isIPv6)
 	}
 
-	if err := ensureKubeHostportChains(hm.iptables, natInterfaceName); err != nil {
+	if err := ensureKubeHostportChains(ctx, hm.iptables, natInterfaceName); err != nil {
 		return err
 	}
 
@@ -129,7 +134,7 @@ func (hm *hostportManager) Add(
 	natRules := bytes.NewBuffer(nil)
 	writeLine(natChains, "*nat")
 
-	existingChains, existingRules, err := getExistingHostportIPTablesRules(hm.iptables)
+	existingChains, existingRules, err := getExistingHostportIPTablesRules(ctx, hm.iptables)
 	if err != nil {
 		// clean up opened host port if encounter any error
 		return utilerrors.NewAggregate([]error{err, hm.closeHostports(hostportMappings)})
@@ -203,7 +208,7 @@ func (hm *hostportManager) Add(
 	}
 	writeLine(natRules, "COMMIT")
 
-	if err = hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...)); err != nil {
+	if err = hm.syncIPTables(ctx, append(natChains.Bytes(), natRules.Bytes()...)); err != nil {
 		// clean up opened host port if encounter any error
 		return utilerrors.NewAggregate([]error{err, hm.closeHostports(hostportMappings)})
 	}
@@ -252,6 +257,10 @@ func (hm *hostportManager) Remove(id string, podPortMapping *PodPortMapping) (er
 	if podPortMapping == nil || podPortMapping.HostNetwork {
 		return nil
 	}
+	if hm.iptables == nil {
+		return fmt.Errorf("iptables is not available")
+	}
+	ctx := context.TODO()
 
 	hostportMappings := gatherHostportMappings(podPortMapping, hm.iptables.IsIPv6())
 	if len(hostportMappings) == 0 {
@@ -264,7 +273,7 @@ func (hm *hostportManager) Remove(id string, podPortMapping *PodPortMapping) (er
 
 	var existingChains map[utiliptables.Chain]string
 	var existingRules []string
-	existingChains, existingRules, err = getExistingHostportIPTablesRules(hm.iptables)
+	existingChains, existingRules, err = getExistingHostportIPTablesRules(ctx, hm.iptables)
 	if err != nil {
 		return err
 	}
@@ -306,7 +315,7 @@ func (hm *hostportManager) Remove(id string, podPortMapping *PodPortMapping) (er
 	}
 	writeLine(natRules, "COMMIT")
 
-	if err := hm.syncIPTables(append(natChains.Bytes(), natRules.Bytes()...)); err != nil {
+	if err := hm.syncIPTables(ctx, append(natChains.Bytes(), natRules.Bytes()...)); err != nil {
 		return err
 	}
 
@@ -315,9 +324,9 @@ func (hm *hostportManager) Remove(id string, podPortMapping *PodPortMapping) (er
 }
 
 // syncIPTables executes iptables-restore with given lines
-func (hm *hostportManager) syncIPTables(lines []byte) error {
+func (hm *hostportManager) syncIPTables(ctx context.Context, lines []byte) error {
 	logrus.Debugf("Restoring iptables rules: %v", lines)
-	err := hm.iptables.RestoreAll(lines, utiliptables.NoFlushTables, utiliptables.RestoreCounters)
+	err := hm.iptables.Restore(ctx, lines)
 	if err != nil {
 		return fmt.Errorf("failed to execute iptables-restore: %v", err)
 	}
@@ -441,10 +450,11 @@ func gatherHostportMappings(podPortMapping *PodPortMapping, isIPv6 bool) []*Port
 // getExistingHostportIPTablesRules retrieves raw data from iptables-save, parse it,
 // return all the hostport related chains and rules
 func getExistingHostportIPTablesRules(
+	ctx context.Context,
 	iptables utiliptables.Interface,
 ) (map[utiliptables.Chain]string, []string, error) {
 	iptablesData := bytes.NewBuffer(nil)
-	err := iptables.SaveInto(utiliptables.TableNAT, iptablesData)
+	err := iptables.SaveInto(ctx, utiliptables.TableNAT, iptablesData)
 	if err != nil { // if we failed to get any rules
 		return nil, nil, fmt.Errorf("failed to execute iptables-save: %v", err)
 	}
